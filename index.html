@@ -54,9 +54,9 @@
     </nav>
 
     <div class="hud-telemetry">
-      <div class="telemetry-chip">
-        <span class="pulse-led"></span>
-        <span>4 INPUT VECTORS READY</span>
+      <div class="telemetry-chip" id="backendStatusChip" title="Backend forensic API connection status">
+        <span class="pulse-led" id="backendStatusLed"></span>
+        <span id="backendStatusText">CONNECTING API...</span>
       </div>
       <div class="telemetry-stat">
         <span class="stat-k">SCANS</span>
@@ -157,6 +157,10 @@
             <button type="button" class="preset-chip danger" data-url="https://xn--pple-43d.com/icloud-locked">
               <span class="chip-dot"></span>Punycode Spoof
             </button>
+            <label class="deep-scan-toggle" title="Run live DNS, TLS certificate, RDAP domain age, redirect expansion & safe HTML DOM audit on backend">
+              <input type="checkbox" id="deepScanToggle" checked />
+              <span>LIVE DEEP PROBE</span>
+            </label>
           </div>
         </div>
 
@@ -422,18 +426,47 @@
             </div>
           </div>
 
-          <!-- 8-Point Forensic Check Matrix -->
+          <!-- Forensic Check Matrix -->
           <div class="glass-panel matrix-card">
             <div class="card-header">
               <div>
-                <span class="card-tag">8-POINT FORENSIC MATRIX</span>
-                <p class="card-caption">Live deterministic checks evaluated locally across structural, redirect, and urgency signals.</p>
+                <span class="card-tag">FORENSIC CHECK MATRIX</span>
+                <p class="card-caption">Combines deterministic lexical rules with live DNS, TLS, RDAP age, redirect &amp; DOM probes.</p>
               </div>
               <div class="matrix-summary" id="matrixSummary">0 FLAGS</div>
             </div>
 
             <div class="checks-grid" id="checksGrid">
               <!-- Populated dynamically -->
+            </div>
+          </div>
+
+          <!-- Live Backend Telemetry Panel -->
+          <div class="glass-panel telemetry-panel" id="liveTelemetryCard">
+            <div class="card-header">
+              <div>
+                <span class="card-tag">BACKEND LIVE PROBE TELEMETRY</span>
+                <p class="card-caption">SSRF-guarded DNS, TLS X.509 certificate, RDAP domain age, redirect chain &amp; safe HTML form audit.</p>
+              </div>
+              <span class="matrix-summary" id="telemetryModeBadge">HEURISTIC</span>
+            </div>
+            <div class="telemetry-grid" id="liveTelemetryGrid">
+              <div class="telemetry-tile">
+                <div class="telemetry-k">DNS / SSRF GUARD</div>
+                <div class="telemetry-v" id="telDnsVal">Awaiting live probe</div>
+              </div>
+              <div class="telemetry-tile">
+                <div class="telemetry-k">TLS CERTIFICATE</div>
+                <div class="telemetry-v" id="telSslVal">Awaiting live probe</div>
+              </div>
+              <div class="telemetry-tile">
+                <div class="telemetry-k">RDAP DOMAIN AGE</div>
+                <div class="telemetry-v" id="telRdapVal">Awaiting live probe</div>
+              </div>
+              <div class="telemetry-tile">
+                <div class="telemetry-k">REDIRECT &amp; DOM AUDIT</div>
+                <div class="telemetry-v" id="telDomVal">Awaiting live probe</div>
+              </div>
             </div>
           </div>
         </div>
@@ -675,8 +708,8 @@
   </main>
 
   <footer class="hud-footer">
-    <span>AEGIS // SENTINEL — Multimodal URL, SMS, OCR &amp; QR Awareness Engine</span>
-    <span>All heuristic inspections, OCR, and QR decoding run locally in your browser.</span>
+    <span>AEGIS // SENTINEL — Multimodal URL, SMS, OCR &amp; QR Threat Intelligence Platform</span>
+    <span>FastAPI + SQLite + SSRF-Guarded Live Probes (with client-side OCR &amp; offline fallback). <a href="/docs" target="_blank" rel="noopener noreferrer" style="color: var(--cyan); text-decoration: none;">API Docs ↗</a></span>
   </footer>
 
   <script src="app.js"></script>

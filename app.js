@@ -228,6 +228,16 @@
     historyList: document.getElementById("historyList"),
     clearHistoryBtn: document.getElementById("clearHistoryBtn"),
 
+    // Backend Telemetry & Status
+    backendStatusLed: document.getElementById("backendStatusLed"),
+    backendStatusText: document.getElementById("backendStatusText"),
+    deepScanToggle: document.getElementById("deepScanToggle"),
+    telemetryModeBadge: document.getElementById("telemetryModeBadge"),
+    telDnsVal: document.getElementById("telDnsVal"),
+    telSslVal: document.getElementById("telSslVal"),
+    telRdapVal: document.getElementById("telRdapVal"),
+    telDomVal: document.getElementById("telDomVal"),
+
     // Lab
     mockBrowser: document.getElementById("mockBrowser"),
     toggleLabXrayBtn: document.getElementById("toggleLabXrayBtn"),
@@ -262,6 +272,38 @@
   };
 
   let activeInputMode = "url";
+  const API_BASE = window.location.protocol.startsWith("http") ? "" : "http://127.0.0.1:8000";
+  let backendOnline = false;
+
+  async function apiFetch(path, options = {}, timeoutMs = 9000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        signal: controller.signal
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function setBackendStatus(online, totalLogged = null) {
+    backendOnline = online;
+    if (!els.backendStatusText || !els.backendStatusLed) return;
+    if (online) {
+      els.backendStatusLed.classList.remove("offline");
+      els.backendStatusText.textContent = "API: LIVE DEEP PROBE";
+      if (typeof totalLogged === "number") {
+        els.totalScansCount.textContent = String(totalLogged);
+      }
+    } else {
+      els.backendStatusLed.classList.add("offline");
+      els.backendStatusText.textContent = "CLIENT FALLBACK MODE";
+    }
+  }
 
   // =========================================================
   // UTILITIES & TEXT / URL EXTRACTION
@@ -853,6 +895,75 @@
       .join("");
 
     renderXraySegments(info, result);
+    renderLiveTelemetry(result.telemetry);
+  }
+
+  function renderLiveTelemetry(telemetry) {
+    if (!els.telemetryModeBadge) return;
+    const setTile = (el, text, cls) => {
+      if (!el) return;
+      el.textContent = text;
+      const tile = el.closest(".telemetry-tile");
+      if (tile) {
+        tile.classList.remove("ok", "warn", "blocked", "danger");
+        if (cls) tile.classList.add(cls);
+      }
+    };
+
+    if (!telemetry || telemetry.mode === "heuristic_only") {
+      els.telemetryModeBadge.textContent = telemetry ? `HEURISTIC • ${telemetry.duration_ms || 0}ms` : "CLIENT LOCAL";
+      setTile(els.telDnsVal, "Local mode (enable Live Deep Probe for DNS resolution)", "");
+      setTile(els.telSslVal, "Local mode (TLS X.509 handshake skipped)", "");
+      setTile(els.telRdapVal, "Local mode (RDAP domain age skipped)", "");
+      setTile(els.telDomVal, "Local mode (HTML form audit skipped)", "");
+      return;
+    }
+
+    const modeTag = telemetry.mode === "cached_live" ? "CACHED LIVE" : "LIVE DEEP PROBE";
+    els.telemetryModeBadge.textContent = `${modeTag} • ${telemetry.duration_ms || 0}ms`;
+
+    const dns = telemetry.dns || {};
+    setTile(
+      els.telDnsVal,
+      dns.status === "ok"
+        ? `OK • ${(dns.resolved_ips || []).join(", ")}`
+        : `${(dns.status || "info").toUpperCase()} • ${dns.note || "No records"}`,
+      dns.status === "ok" ? "ok" : dns.status === "blocked" ? "blocked" : "warn"
+    );
+
+    const ssl = telemetry.ssl || {};
+    setTile(
+      els.telSslVal,
+      ssl.status === "ok"
+        ? `${ssl.self_signed ? "SELF-SIGNED" : ssl.issuer || "CA Valid"} • ${ssl.days_remaining}d left`
+        : `${(ssl.status || "info").toUpperCase()} • ${ssl.note || "Unavailable"}`,
+      ssl.status === "ok" ? (ssl.self_signed ? "danger" : "ok") : ssl.status === "blocked" ? "blocked" : "warn"
+    );
+
+    const rdap = telemetry.rdap || {};
+    setTile(
+      els.telRdapVal,
+      rdap.status === "ok" && rdap.domain_age_days !== null && rdap.domain_age_days !== undefined
+        ? `${rdap.domain_age_days} days old (${rdap.created_at || "unknown"}) • ${rdap.registrar || "RDAP"}`
+        : `${(rdap.status || "info").toUpperCase()} • ${rdap.note || "Unavailable"}`,
+      rdap.status === "ok" && rdap.domain_age_days < 30 ? "danger" : rdap.status === "ok" ? "ok" : "warn"
+    );
+
+    const redir = telemetry.redirects || {};
+    const dom = telemetry.dom || {};
+    const domSummary =
+      dom.status === "ok"
+        ? `${(redir.hops || []).length} hop(s) • ${dom.form_count} form(s), ${dom.password_inputs} pwd${
+            dom.external_form_actions && dom.external_form_actions.length
+              ? ` • EXT ACTION: ${dom.external_form_actions[0]}`
+              : ""
+          }`
+        : `${(dom.status || redir.status || "info").toUpperCase()} • ${dom.note || redir.note || "Skipped"}`;
+    setTile(
+      els.telDomVal,
+      domSummary,
+      dom.external_form_actions && dom.external_form_actions.length ? "danger" : dom.status === "ok" ? "ok" : "warn"
+    );
   }
 
   function renderXraySegments(info, result) {
@@ -1010,7 +1121,29 @@
     });
   }
 
+  async function syncHistoryFromBackend() {
+    try {
+      const rows = await apiFetch("/api/history?limit=6", {}, 4000);
+      if (Array.isArray(rows)) {
+        scanHistory = rows.map((r) => ({
+          url: r.url,
+          host: r.host,
+          risk: r.risk,
+          level: r.level
+        }));
+        renderHistory();
+      }
+      const stats = await apiFetch("/api/stats", {}, 4000);
+      if (stats && typeof stats.total_scans === "number") {
+        els.totalScansCount.textContent = String(stats.total_scans);
+      }
+    } catch {
+      // Keep localStorage history when offline
+    }
+  }
+
   let scanTimer = null;
+  let activeScanSeq = 0;
   function runScan(rawUrl, animate = true, context = {}) {
     const info = parseTargetUrl(rawUrl);
     if (!info) {
@@ -1024,6 +1157,7 @@
     }
 
     if (scanTimer) clearTimeout(scanTimer);
+    const seq = ++activeScanSeq;
 
     if (!animate) {
       const result = evaluateUrl(info, context);
@@ -1031,25 +1165,64 @@
       return;
     }
 
-    const stages = [
-      "Pillar 1 & 2: Checking lookalike domains, Punycode & SSL...",
-      "Pillar 3: Inspecting '@' masks, shorteners & redirect traps...",
-      "Pillar 4: Scoring urgency triggers & computing threat index..."
-    ];
+    const useDeepScan = els.deepScanToggle ? els.deepScanToggle.checked : true;
+    const stages = useDeepScan
+      ? [
+          "Pillar 1 & 2: Checking lookalike domains, DNS & TLS X.509...",
+          "Pillar 2 & 3: Querying RDAP domain age & unrolling redirects...",
+          "Pillar 4: Auditing HTML DOM forms, urgency & threat index..."
+        ]
+      : [
+          "Pillar 1 & 2: Checking lookalike domains, Punycode & SSL...",
+          "Pillar 3: Inspecting '@' masks, shorteners & redirect traps...",
+          "Pillar 4: Scoring urgency triggers & computing threat index..."
+        ];
     let step = 0;
     els.scanProgress.hidden = false;
     els.scanStepLabel.textContent = stages[0];
 
-    const advance = () => {
+    const backendPromise = apiFetch(
+      "/api/scan/url",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: info.raw,
+          source_label: context.sourceLabel || "Direct URL",
+          panic_phrases: Array.isArray(context.panicPhrases) ? context.panicPhrases : [],
+          deep_scan: useDeepScan
+        })
+      },
+      12000
+    )
+      .then((data) => {
+        setBackendStatus(true);
+        return data;
+      })
+      .catch(() => {
+        setBackendStatus(false);
+        return null;
+      });
+
+    const advance = async () => {
+      if (seq !== activeScanSeq) return;
       step += 1;
       if (step < stages.length) {
         els.scanStepLabel.textContent = stages[step];
         scanTimer = setTimeout(advance, 175);
       } else {
+        const apiResult = await backendPromise;
+        if (seq !== activeScanSeq) return;
         els.scanProgress.hidden = true;
-        const result = evaluateUrl(info, context);
-        renderResults(info, result);
-        saveHistory(info.raw, result.domainParts.registrableDomain, result.risk, result.level);
+        if (apiResult) {
+          renderResults(info, apiResult);
+          saveHistory(info.raw, apiResult.domainParts.registrableDomain, apiResult.risk, apiResult.level);
+          syncHistoryFromBackend();
+        } else {
+          const result = evaluateUrl(info, context);
+          renderResults(info, result);
+          saveHistory(info.raw, result.domainParts.registrableDomain, result.risk, result.level);
+        }
       }
     };
     scanTimer = setTimeout(advance, 175);
@@ -1351,18 +1524,39 @@
     els.qrPayloadBox.textContent = "Neither native BarcodeDetector nor jsQR CDN is available.";
   }
 
+  async function decodeQrViaBackend(file) {
+    if (!file) return false;
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("deep_scan", String(els.deepScanToggle ? els.deepScanToggle.checked : true));
+      const data = await apiFetch("/api/scan/qr", { method: "POST", body: form }, 12000);
+      setBackendStatus(true);
+      if (data && data.decoded_payload) {
+        handleDecodedQrPayload(data.decoded_payload);
+        return true;
+      }
+    } catch {
+      // Ignore backend fallback error
+    }
+    return false;
+  }
+
   function handleQrFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
     stopQrCamera();
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         els.qrThumbFrame.querySelectorAll("img").forEach((n) => n.remove());
         els.qrEmptyLabel.hidden = true;
         const preview = img.cloneNode();
         els.qrThumbFrame.appendChild(preview);
-        decodeQrFromImageElement(img);
+        await decodeQrFromImageElement(img);
+        if (els.qrStatusPill.textContent === "NO QR FOUND" || els.qrStatusPill.textContent === "DECODER OFFLINE") {
+          await decodeQrViaBackend(file);
+        }
       };
       img.src = reader.result;
     };
@@ -1536,7 +1730,7 @@
     });
   });
 
-  els.clearHistoryBtn.addEventListener("click", () => {
+  els.clearHistoryBtn.addEventListener("click", async () => {
     scanHistory = [];
     try {
       localStorage.removeItem(HISTORY_KEY);
@@ -1544,6 +1738,12 @@
       // Ignore
     }
     renderHistory();
+    try {
+      await apiFetch("/api/history", { method: "DELETE" }, 4000);
+      els.totalScansCount.textContent = "0";
+    } catch {
+      // Ignore when offline
+    }
   });
 
   // =========================================================
@@ -1664,6 +1864,16 @@
       quizScore >= 5
         ? "Sharp instincts! Keep verifying registrable domains right before the first '/' and watch out for homograph and '@' traps."
         : "Review the Phishing Anatomy Lab and Field Guide to sharpen your domain-reading speed.";
+
+    apiFetch(
+      "/api/quiz/submit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ score: quizScore, total, rank })
+      },
+      4000
+    ).catch(() => {});
   }
 
   els.quizActions.querySelectorAll(".quiz-choice").forEach((btn) => {
@@ -1693,6 +1903,15 @@
   renderHistory();
   initLab();
   renderQuizQuestion();
+
+  apiFetch("/api/health", {}, 3500)
+    .then((health) => {
+      setBackendStatus(true, health && health.total_scans_logged);
+      syncHistoryFromBackend();
+    })
+    .catch(() => {
+      setBackendStatus(false);
+    });
 
   const initialDemoUrl = "http://login.paypal.com.verify-account-now.xyz/signin?session=urgent&redirect=http://evil.ru";
   els.urlInput.value = initialDemoUrl;

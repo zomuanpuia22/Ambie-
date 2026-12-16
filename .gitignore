@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pyo
+backend/aegis.db
+backend/aegis.db-wal
+backend/aegis.db-shm
+.pytest_cache/
+.env
